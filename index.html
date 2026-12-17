@@ -1,0 +1,1633 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#09090b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="CodeSnap" />
+  <title>CodeSnap Studio — Code Snippet Image Generator</title>
+
+  <!-- Web App Manifest for PWA Installability -->
+  <link rel="manifest" href="./manifest.json" />
+  <!-- Favicon & Apple Touch Icon -->
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'Fira Code', 'Source Code Pro', 'IBM Plex Mono', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- Google Fonts: Inter + 4 Developer Monospace Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Source+Code+Pro:wght@400;500;600&display=swap"
+    rel="stylesheet"
+    crossorigin="anonymous"
+  />
+
+  <!-- Highlight.js Core (Additional language packs are loaded dynamically from cdnjs) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+
+  <!-- html-to-image for PNG / SVG / Clipboard exports -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html-to-image/1.11.11/html-to-image.min.js"></script>
+
+  <style>
+    /* Base App Scrollbars & Dot Grid */
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #09090b;
+      color: #f4f4f5;
+      overflow-x: hidden;
+    }
+
+    .stage-backdrop {
+      background-color: #0b0b0f;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+
+    /* Transparent Checkerboard Preview (only shown on wrapper, not exported) */
+    .checkerboard {
+      background-image:
+        linear-gradient(45deg, #27272a 25%, transparent 25%),
+        linear-gradient(-45deg, #27272a 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #27272a 75%),
+        linear-gradient(-45deg, transparent 75%, #27272a 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+      background-color: #18181b;
+    }
+
+    /* Custom Range Sliders */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: #27272a;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #818cf8;
+      cursor: pointer;
+      border: 2px solid #09090b;
+      transition: transform 0.12s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+
+    /* Code Overlay Editor: Textarea sits directly on top of Highlighted Pre/Code */
+    .code-editor-container {
+      position: relative;
+      display: grid;
+    }
+    .code-editor-container > pre,
+    .code-editor-container > textarea {
+      grid-area: 1 / 1 / 2 / 2;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      font-family: inherit;
+      font-size: inherit;
+      line-height: inherit;
+      letter-spacing: inherit;
+      white-space: pre;
+      word-spacing: normal;
+      word-break: normal;
+      tab-size: 2;
+    }
+    .code-editor-container > textarea {
+      color: transparent;
+      caret-color: #a5b4fc;
+      resize: none;
+      outline: none;
+      overflow: hidden;
+      z-index: 2;
+    }
+    .code-editor-container > pre {
+      pointer-events: none;
+      z-index: 1;
+      overflow: visible;
+    }
+    .code-editor-container > pre code {
+      background: transparent !important;
+      padding: 0 !important;
+      font-family: inherit;
+    }
+
+    /* Built-in Syntax Themes (Inline so html-to-image captures everything cleanly with zero CORS issues) */
+    /* 1. Dracula */
+    .theme-dracula {
+      --win-bg: #282a36;
+      --win-border: rgba(255, 255, 255, 0.12);
+      --win-text: #f8f8f2;
+      --win-muted: #6272a4;
+      --win-header: #21222c;
+    }
+    .theme-dracula .hljs-keyword, .theme-dracula .hljs-selector-tag, .theme-dracula .hljs-literal, .theme-dracula .hljs-section, .theme-dracula .hljs-link { color: #ff79c6; }
+    .theme-dracula .hljs-function .hljs-title, .theme-dracula .hljs-title.function_, .theme-dracula .hljs-title { color: #50fa7b; }
+    .theme-dracula .hljs-string, .theme-dracula .hljs-regexp, .theme-dracula .hljs-symbol, .theme-dracula .hljs-bullet { color: #f1fa8c; }
+    .theme-dracula .hljs-number, .theme-dracula .hljs-built_in, .theme-dracula .hljs-builtin-name { color: #bd93f9; }
+    .theme-dracula .hljs-comment, .theme-dracula .hljs-quote { color: #6272a4; font-style: italic; }
+    .theme-dracula .hljs-type, .theme-dracula .hljs-class .hljs-title, .theme-dracula .hljs-attr, .theme-dracula .hljs-attribute { color: #8be9fd; }
+    .theme-dracula .hljs-variable, .theme-dracula .hljs-params { color: #ffb86c; }
+    .theme-dracula .hljs-tag, .theme-dracula .hljs-name { color: #ff79c6; }
+    .theme-dracula .hljs-addition { color: #50fa7b; }
+    .theme-dracula .hljs-deletion { color: #ff5555; }
+
+    /* 2. Tokyo Night */
+    .theme-tokyonight {
+      --win-bg: #1a1b26;
+      --win-border: rgba(255, 255, 255, 0.1);
+      --win-text: #a9b1d6;
+      --win-muted: #565f89;
+      --win-header: #16161e;
+    }
+    .theme-tokyonight .hljs-keyword, .theme-tokyonight .hljs-selector-tag { color: #bb9af7; }
+    .theme-tokyonight .hljs-title, .theme-tokyonight .hljs-title.function_ { color: #7aa2f7; }
+    .theme-tokyonight .hljs-string, .theme-tokyonight .hljs-regexp { color: #9ece6a; }
+    .theme-tokyonight .hljs-number, .theme-tokyonight .hljs-literal { color: #ff9e64; }
+    .theme-tokyonight .hljs-comment { color: #565f89; font-style: italic; }
+    .theme-tokyonight .hljs-type, .theme-tokyonight .hljs-built_in, .theme-tokyonight .hljs-attr { color: #2ac3de; }
+    .theme-tokyonight .hljs-variable, .theme-tokyonight .hljs-params { color: #e0af68; }
+    .theme-tokyonight .hljs-name, .theme-tokyonight .hljs-tag { color: #f7768e; }
+    .theme-tokyonight .hljs-addition { color: #9ece6a; }
+    .theme-tokyonight .hljs-deletion { color: #f7768e; }
+
+    /* 3. One Dark */
+    .theme-onedark {
+      --win-bg: #282c34;
+      --win-border: rgba(255, 255, 255, 0.1);
+      --win-text: #abb2bf;
+      --win-muted: #5c6370;
+      --win-header: #21252b;
+    }
+    .theme-onedark .hljs-keyword, .theme-onedark .hljs-selector-tag { color: #c678dd; }
+    .theme-onedark .hljs-title, .theme-onedark .hljs-title.function_ { color: #61afef; }
+    .theme-onedark .hljs-string, .theme-onedark .hljs-regexp { color: #98c379; }
+    .theme-onedark .hljs-number, .theme-onedark .hljs-literal, .theme-onedark .hljs-attr { color: #d19a66; }
+    .theme-onedark .hljs-comment { color: #5c6370; font-style: italic; }
+    .theme-onedark .hljs-type, .theme-onedark .hljs-built_in, .theme-onedark .hljs-class .hljs-title { color: #e5c07b; }
+    .theme-onedark .hljs-name, .theme-onedark .hljs-tag, .theme-onedark .hljs-variable { color: #e06c75; }
+    .theme-onedark .hljs-addition { color: #98c379; }
+    .theme-onedark .hljs-deletion { color: #e06c75; }
+
+    /* 4. GitHub Dark */
+    .theme-github-dark {
+      --win-bg: #0d1117;
+      --win-border: rgba(240, 246, 252, 0.12);
+      --win-text: #c9d1d9;
+      --win-muted: #8b949e;
+      --win-header: #161b22;
+    }
+    .theme-github-dark .hljs-keyword, .theme-github-dark .hljs-selector-tag { color: #ff7b72; }
+    .theme-github-dark .hljs-title, .theme-github-dark .hljs-title.function_ { color: #d2a8ff; }
+    .theme-github-dark .hljs-string, .theme-github-dark .hljs-regexp { color: #a5d6ff; }
+    .theme-github-dark .hljs-number, .theme-github-dark .hljs-literal, .theme-github-dark .hljs-attr { color: #79c0ff; }
+    .theme-github-dark .hljs-comment { color: #8b949e; font-style: italic; }
+    .theme-github-dark .hljs-built_in, .theme-github-dark .hljs-type { color: #ffa657; }
+    .theme-github-dark .hljs-name, .theme-github-dark .hljs-tag { color: #7ee787; }
+    .theme-github-dark .hljs-addition { color: #7ee787; }
+    .theme-github-dark .hljs-deletion { color: #ff7b72; }
+
+    /* 5. GitHub Light */
+    .theme-github-light {
+      --win-bg: #ffffff;
+      --win-border: rgba(0, 0, 0, 0.12);
+      --win-text: #24292f;
+      --win-muted: #6e7781;
+      --win-header: #f6f8fa;
+    }
+    .theme-github-light .hljs-keyword, .theme-github-light .hljs-selector-tag { color: #cf222e; }
+    .theme-github-light .hljs-title, .theme-github-light .hljs-title.function_ { color: #8250df; }
+    .theme-github-light .hljs-string, .theme-github-light .hljs-regexp { color: #0a3069; }
+    .theme-github-light .hljs-number, .theme-github-light .hljs-literal, .theme-github-light .hljs-attr { color: #0550ae; }
+    .theme-github-light .hljs-comment { color: #6e7781; font-style: italic; }
+    .theme-github-light .hljs-built_in, .theme-github-light .hljs-type { color: #953800; }
+    .theme-github-light .hljs-name, .theme-github-light .hljs-tag { color: #116329; }
+    .theme-github-light .hljs-addition { color: #116329; }
+    .theme-github-light .hljs-deletion { color: #cf222e; }
+
+    /* 6. Nord */
+    .theme-nord {
+      --win-bg: #2e3440;
+      --win-border: rgba(216, 222, 233, 0.12);
+      --win-text: #d8dee9;
+      --win-muted: #616e88;
+      --win-header: #272c36;
+    }
+    .theme-nord .hljs-keyword, .theme-nord .hljs-selector-tag { color: #81a1c1; }
+    .theme-nord .hljs-title, .theme-nord .hljs-title.function_ { color: #88c0d0; }
+    .theme-nord .hljs-string, .theme-nord .hljs-regexp { color: #a3be8c; }
+    .theme-nord .hljs-number, .theme-nord .hljs-literal { color: #b48ead; }
+    .theme-nord .hljs-comment { color: #616e88; font-style: italic; }
+    .theme-nord .hljs-type, .theme-nord .hljs-built_in, .theme-nord .hljs-attr { color: #8fbcbb; }
+    .theme-nord .hljs-name, .theme-nord .hljs-tag { color: #81a1c1; }
+    .theme-nord .hljs-addition { color: #a3be8c; }
+    .theme-nord .hljs-deletion { color: #bf616a; }
+
+    /* 7. Monokai */
+    .theme-monokai {
+      --win-bg: #272822;
+      --win-border: rgba(255, 255, 255, 0.1);
+      --win-text: #f8f8f2;
+      --win-muted: #75715e;
+      --win-header: #1e1f1c;
+    }
+    .theme-monokai .hljs-keyword, .theme-monokai .hljs-selector-tag, .theme-monokai .hljs-name, .theme-monokai .hljs-tag { color: #f92672; }
+    .theme-monokai .hljs-title, .theme-monokai .hljs-title.function_, .theme-monokai .hljs-attr { color: #a6e22e; }
+    .theme-monokai .hljs-string, .theme-monokai .hljs-regexp { color: #e6db74; }
+    .theme-monokai .hljs-number, .theme-monokai .hljs-literal, .theme-monokai .hljs-built_in { color: #ae81ff; }
+    .theme-monokai .hljs-comment { color: #75715e; font-style: italic; }
+    .theme-monokai .hljs-type, .theme-monokai .hljs-params { color: #66d9ef; }
+    .theme-monokai .hljs-addition { color: #a6e22e; }
+    .theme-monokai .hljs-deletion { color: #f92672; }
+
+    /* 8. Solarized Dark */
+    .theme-solarized-dark {
+      --win-bg: #002b36;
+      --win-border: rgba(147, 161, 161, 0.18);
+      --win-text: #93a1a1;
+      --win-muted: #586e75;
+      --win-header: #00212b;
+    }
+    .theme-solarized-dark .hljs-keyword, .theme-solarized-dark .hljs-selector-tag { color: #859900; }
+    .theme-solarized-dark .hljs-title, .theme-solarized-dark .hljs-title.function_ { color: #268bd2; }
+    .theme-solarized-dark .hljs-string, .theme-solarized-dark .hljs-regexp { color: #2aa198; }
+    .theme-solarized-dark .hljs-number, .theme-solarized-dark .hljs-literal { color: #d33682; }
+    .theme-solarized-dark .hljs-comment { color: #586e75; font-style: italic; }
+    .theme-solarized-dark .hljs-type, .theme-solarized-dark .hljs-built_in, .theme-solarized-dark .hljs-attr { color: #b58900; }
+    .theme-solarized-dark .hljs-name, .theme-solarized-dark .hljs-tag { color: #268bd2; }
+    .theme-solarized-dark .hljs-addition { color: #859900; }
+    .theme-solarized-dark .hljs-deletion { color: #dc322f; }
+
+    /* Toast animation */
+    @keyframes slideUpFade {
+      0% { opacity: 0; transform: translate(-50%, 16px); }
+      100% { opacity: 1; transform: translate(-50%, 0); }
+    }
+    .toast-enter {
+      animation: slideUpFade 0.2s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden">
+
+  <!-- TOP TOOLBAR -->
+  <header class="h-14 shrink-0 border-b border-zinc-800 bg-zinc-950/90 backdrop-blur px-4 flex items-center justify-between gap-3 z-30">
+    <!-- Brand -->
+    <div class="flex items-center gap-2.5">
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+        <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
+        </svg>
+      </div>
+      <div class="hidden sm:block">
+        <h1 class="text-sm font-semibold tracking-tight text-white leading-none">CodeSnap Studio</h1>
+        <p class="text-[11px] text-zinc-400 mt-0.5">Code Snippet Image Generator</p>
+      </div>
+    </div>
+
+    <!-- Quick Selectors (Theme & Categorized 35+ Languages) -->
+    <div class="hidden md:flex items-center gap-2">
+      <select id="quick-theme" class="bg-zinc-900 border border-zinc-700/80 text-zinc-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/60 cursor-pointer">
+        <option value="dracula">Dracula</option>
+        <option value="tokyonight">Tokyo Night</option>
+        <option value="onedark">One Dark</option>
+        <option value="github-dark">GitHub Dark</option>
+        <option value="github-light">GitHub Light</option>
+        <option value="nord">Nord</option>
+        <option value="monokai">Monokai</option>
+        <option value="solarized-dark">Solarized Dark</option>
+      </select>
+
+      <select id="quick-lang" class="bg-zinc-900 border border-zinc-700/80 text-zinc-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/60 cursor-pointer max-w-[190px]">
+        <!-- Populated dynamically with 35+ languages by category -->
+      </select>
+    </div>
+
+    <!-- Actions -->
+    <div class="flex items-center gap-2">
+      <button id="btn-reset" title="Load Starter Snippet for Selected Language" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-300 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 hover:text-white transition">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+        </svg>
+        Load Sample
+      </button>
+
+      <button id="btn-copy" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-100 bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 transition">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+          <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"></path>
+        </svg>
+        <span class="hidden sm:inline">Copy</span>
+      </button>
+
+      <button id="btn-svg" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-100 bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 transition">
+        SVG
+      </button>
+
+      <button id="btn-png" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 shadow-md shadow-indigo-600/25 transition">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+        </svg>
+        PNG
+      </button>
+
+      <!-- Mobile sidebar toggle -->
+      <button id="btn-toggle-sidebar" class="lg:hidden p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300 hover:text-white" title="Toggle Controls">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE -->
+  <div class="flex-1 flex overflow-hidden relative">
+
+    <!-- LIVE PREVIEW STAGE -->
+    <main class="flex-1 stage-backdrop overflow-auto flex flex-col items-center justify-center p-4 sm:p-8 lg:p-12">
+      <!-- Wrapper that shows checkerboard when Transparent bg is active -->
+      <div id="export-preview-shell" class="max-w-full rounded-xl transition-all duration-200">
+        <!-- ACTUAL EXPORT TARGET -->
+        <div
+          id="export-target"
+          class="relative transition-all duration-200"
+          style="padding: 48px; background: linear-gradient(135deg, #6366f1 0%, #a855f7 50%, #ec4899 100%);"
+        >
+          <!-- CODE WINDOW CARD -->
+          <div
+            id="code-window"
+            class="theme-dracula min-w-[280px] sm:min-w-[460px] max-w-[820px] overflow-hidden transition-all duration-200"
+            style="
+              background-color: var(--win-bg);
+              border: 1px solid var(--win-border);
+              border-radius: 12px;
+              box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.55);
+            "
+          >
+            <!-- WINDOW HEADER / TITLE BAR -->
+            <div
+              id="window-header"
+              class="flex items-center justify-between px-4 py-3 select-none"
+              style="background-color: var(--win-header); border-bottom: 1px solid var(--win-border);"
+            >
+              <!-- Traffic Lights -->
+              <div id="window-controls" class="flex items-center gap-2 shrink-0 w-16">
+                <!-- Populated dynamically based on window style -->
+              </div>
+
+              <!-- Editable Filename -->
+              <input
+                id="window-title"
+                type="text"
+                value="snippet.js"
+                spellcheck="false"
+                class="bg-transparent text-center text-xs font-medium focus:outline-none w-full max-w-[240px]"
+                style="color: var(--win-muted);"
+              />
+
+              <!-- Right spacer for optical centering -->
+              <div class="w-16 shrink-0"></div>
+            </div>
+
+            <!-- CODE BODY -->
+            <div
+              id="code-body"
+              class="flex px-5 py-4 overflow-x-auto"
+              style="font-family: 'JetBrains Mono', monospace; font-size: 14px; line-height: 1.65;"
+            >
+              <!-- Optional Line Numbers Gutter -->
+              <div
+                id="line-numbers"
+                class="select-none text-right pr-4 shrink-0"
+                style="color: var(--win-muted); opacity: 0.65; min-width: 2rem;"
+              ></div>
+
+              <!-- Overlay Live Editor -->
+              <div class="code-editor-container flex-1 min-w-0">
+                <pre><code id="highlighted-code" class="hljs"></code></pre>
+                <textarea
+                  id="code-input"
+                  spellcheck="false"
+                  autocapitalize="off"
+                  autocomplete="off"
+                  autocorrect="off"
+                  aria-label="Source code editor"
+                ></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subtle helper hint -->
+      <p class="mt-5 text-[11px] text-zinc-500 select-none text-center">
+        Click directly inside the code window to edit • Filename is editable • Select a language &amp; click "Load Sample" for starter code
+      </p>
+    </main>
+
+    <!-- RIGHT CONTROL SIDEBAR -->
+    <aside
+      id="controls-sidebar"
+      class="w-72 sm:w-80 shrink-0 border-l border-zinc-800 bg-zinc-950 overflow-y-auto p-4 space-y-6 fixed lg:static inset-y-14 right-0 z-20 translate-x-full lg:translate-x-0 transition-transform duration-200 ease-out"
+    >
+      <!-- Mobile-only Theme & Lang -->
+      <div class="md:hidden grid grid-cols-2 gap-2">
+        <div>
+          <label class="block text-[11px] font-medium text-zinc-400 mb-1">Theme</label>
+          <select id="mobile-theme" class="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 text-xs rounded-lg px-2 py-1.5">
+            <option value="dracula">Dracula</option>
+            <option value="tokyonight">Tokyo Night</option>
+            <option value="onedark">One Dark</option>
+            <option value="github-dark">GitHub Dark</option>
+            <option value="github-light">GitHub Light</option>
+            <option value="nord">Nord</option>
+            <option value="monokai">Monokai</option>
+            <option value="solarized-dark">Solarized Dark</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-[11px] font-medium text-zinc-400 mb-1">Language</label>
+          <select id="mobile-lang" class="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 text-xs rounded-lg px-2 py-1.5">
+            <!-- Populated dynamically -->
+          </select>
+        </div>
+      </div>
+
+      <!-- Mobile Load Sample -->
+      <button id="btn-reset-mobile" class="sm:hidden w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-zinc-200 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 transition">
+        Load Sample for Selected Language
+      </button>
+
+      <!-- SECTION: BACKGROUND -->
+      <section class="space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Background</h2>
+        </div>
+
+        <!-- Curated Preset Swatches -->
+        <div id="bg-presets" class="grid grid-cols-5 gap-2"></div>
+
+        <!-- Custom Background Picker -->
+        <div class="pt-2 border-t border-zinc-800/80 space-y-2">
+          <div class="flex items-center justify-between text-xs text-zinc-400">
+            <span>Custom Color / Gradient</span>
+            <select id="custom-bg-mode" class="bg-zinc-900 border border-zinc-800 text-[11px] rounded px-1.5 py-0.5 text-zinc-300">
+              <option value="gradient">Gradient</option>
+              <option value="solid">Solid</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-2">
+            <input id="custom-color-1" type="color" value="#6366f1" class="w-8 h-8 rounded cursor-pointer bg-transparent border border-zinc-700" />
+            <input id="custom-color-2" type="color" value="#ec4899" class="w-8 h-8 rounded cursor-pointer bg-transparent border border-zinc-700" />
+            <button id="btn-apply-custom-bg" class="flex-1 text-xs py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 hover:bg-zinc-800 text-zinc-200 transition">
+              Apply Custom
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION: WINDOW -->
+      <section class="space-y-3 pt-4 border-t border-zinc-800/80">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Window</h2>
+
+        <div class="grid grid-cols-3 gap-1.5 bg-zinc-900 p-1 rounded-lg border border-zinc-800">
+          <button data-winstyle="macos" class="winstyle-btn text-xs py-1.5 rounded-md font-medium bg-zinc-700 text-white transition">macOS</button>
+          <button data-winstyle="minimal" class="winstyle-btn text-xs py-1.5 rounded-md font-medium text-zinc-400 hover:text-white transition">Minimal</button>
+          <button data-winstyle="none" class="winstyle-btn text-xs py-1.5 rounded-md font-medium text-zinc-400 hover:text-white transition">None</button>
+        </div>
+
+        <div class="space-y-2.5 text-xs text-zinc-300">
+          <label class="flex items-center justify-between cursor-pointer">
+            <span>Show Header / Title</span>
+            <input id="toggle-header" type="checkbox" checked class="accent-indigo-500 w-4 h-4 rounded" />
+          </label>
+          <label class="flex items-center justify-between cursor-pointer">
+            <span>Line Numbers</span>
+            <input id="toggle-linenums" type="checkbox" checked class="accent-indigo-500 w-4 h-4 rounded" />
+          </label>
+          <label class="flex items-center justify-between cursor-pointer">
+            <span>Drop Shadow</span>
+            <input id="toggle-shadow" type="checkbox" checked class="accent-indigo-500 w-4 h-4 rounded" />
+          </label>
+        </div>
+      </section>
+
+      <!-- SECTION: LAYOUT & SPACING -->
+      <section class="space-y-3 pt-4 border-t border-zinc-800/80">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Layout</h2>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-xs">
+            <span class="text-zinc-400">Padding</span>
+            <span id="val-padding" class="text-zinc-200 font-mono">48px</span>
+          </div>
+          <input id="range-padding" type="range" min="16" max="96" step="4" value="48" />
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-xs">
+            <span class="text-zinc-400">Border Radius</span>
+            <span id="val-radius" class="text-zinc-200 font-mono">12px</span>
+          </div>
+          <input id="range-radius" type="range" min="0" max="28" step="2" value="12" />
+        </div>
+      </section>
+
+      <!-- SECTION: TYPOGRAPHY -->
+      <section class="space-y-3 pt-4 border-t border-zinc-800/80">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Typography</h2>
+
+        <div>
+          <label class="block text-xs text-zinc-400 mb-1">Font Family</label>
+          <select id="select-font" class="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/60">
+            <option value="'JetBrains Mono', monospace">JetBrains Mono</option>
+            <option value="'Fira Code', monospace">Fira Code</option>
+            <option value="'Source Code Pro', monospace">Source Code Pro</option>
+            <option value="'IBM Plex Mono', monospace">IBM Plex Mono</option>
+          </select>
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-xs">
+            <span class="text-zinc-400">Font Size</span>
+            <span id="val-fontsize" class="text-zinc-200 font-mono">14px</span>
+          </div>
+          <input id="range-fontsize" type="range" min="12" max="24" step="1" value="14" />
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-xs">
+            <span class="text-zinc-400">Line Height</span>
+            <span id="val-lineheight" class="text-zinc-200 font-mono">1.65</span>
+          </div>
+          <input id="range-lineheight" type="range" min="1.2" max="2.2" step="0.05" value="1.65" />
+        </div>
+      </section>
+
+      <!-- SECTION: EXPORT -->
+      <section class="space-y-3 pt-4 border-t border-zinc-800/80 pb-6">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Export Scale</h2>
+        <div class="grid grid-cols-3 gap-1.5 bg-zinc-900 p-1 rounded-lg border border-zinc-800">
+          <button data-scale="1" class="scale-btn text-xs py-1.5 rounded-md font-medium text-zinc-400 hover:text-white transition">1x</button>
+          <button data-scale="2" class="scale-btn text-xs py-1.5 rounded-md font-medium bg-zinc-700 text-white transition">2x Retina</button>
+          <button data-scale="3" class="scale-btn text-xs py-1.5 rounded-md font-medium text-zinc-400 hover:text-white transition">3x Crisp</button>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <!-- TOAST CONTAINER -->
+  <div id="toast-root" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none"></div>
+
+  <script>
+    // =========================================================================
+    // 35+ PROGRAMMING LANGUAGES BY CATEGORY + STARTER SNIPPETS
+    // =========================================================================
+    const HLJS_CDN_BASE = 'https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages';
+
+    const LANGUAGE_GROUPS = [
+      {
+        label: 'Web & Scripting',
+        items: [
+          {
+            id: 'javascript', name: 'JavaScript', file: 'snippet.js', hljs: 'javascript',
+            sample: `// CodeSnap Studio — Share beautiful code snippets
+const generateSnippet = async (source, options = {}) => {
+  const { theme = 'dracula', scale = 2 } = options;
+  const highlighted = highlightCode(source, 'javascript');
+  return await renderImage(highlighted, { theme, scale });
+};
+
+generateSnippet(editor.value, { scale: 2 })
+  .then((url) => console.log('Ready to share:', url));`
+          },
+          {
+            id: 'typescript', name: 'TypeScript', file: 'snippet.ts', hljs: 'typescript',
+            sample: `interface SnippetOptions {
+  theme: 'dracula' | 'tokyonight' | 'nord';
+  scale?: 1 | 2 | 3;
+}
+
+export async function renderSnippet(
+  code: string,
+  options: SnippetOptions
+): Promise<string> {
+  const ratio = options.scale ?? 2;
+  return \`data:image/png;base64,scale=\${ratio}\`;
+}`
+          },
+          {
+            id: 'jsx', name: 'JSX / React', file: 'Card.jsx', hljs: 'javascript',
+            sample: `export function CodeCard({ title, children }) {
+  return (
+    <div className="rounded-xl bg-zinc-900 border border-zinc-800 p-5">
+      <div className="flex items-center gap-2 mb-3">
+        <span className="w-3 h-3 rounded-full bg-rose-500" />
+        <span className="text-xs text-zinc-400">{title}</span>
+      </div>
+      <pre className="font-mono text-sm">{children}</pre>
+    </div>
+  );
+}`
+          },
+          {
+            id: 'html', name: 'HTML / XML', file: 'index.html', hljs: 'xml',
+            sample: `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>CodeSnap Studio</title>
+  </head>
+  <body class="bg-zinc-950 text-white">
+    <h1>Turn code into art.</h1>
+  </body>
+</html>`
+          },
+          {
+            id: 'css', name: 'CSS', file: 'styles.css', hljs: 'css',
+            sample: `.code-window {
+  border-radius: 12px;
+  background: linear-gradient(135deg, #1e1b4b, #0f172a);
+  box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.55);
+  transition: transform 0.2s ease;
+}`
+          },
+          {
+            id: 'scss', name: 'SCSS', file: 'theme.scss', hljs: 'scss',
+            sample: `$accent: #6366f1;
+$radius: 12px;
+
+@mixin card-shadow($opacity: 0.45) {
+  box-shadow: 0 20px 50px rgba(0, 0, 0, $opacity);
+}
+
+.snippet-card {
+  border-radius: $radius;
+  border: 1px solid rgba($accent, 0.3);
+  @include card-shadow(0.5);
+}`
+          },
+          {
+            id: 'json', name: 'JSON', file: 'package.json', hljs: 'json',
+            sample: `{
+  "name": "codesnap-studio",
+  "version": "2.0.0",
+  "description": "Code snippet image generator",
+  "features": ["syntax-highlighting", "png-export", "svg-export"],
+  "themes": 8
+}`
+          },
+          {
+            id: 'graphql', name: 'GraphQL', file: 'schema.graphql', hljs: 'graphql',
+            sample: `type Snippet {
+  id: ID!
+  title: String!
+  language: String!
+  theme: String!
+  code: String!
+}
+
+type Query {
+  snippet(id: ID!): Snippet
+  popularSnippets(limit: Int = 10): [Snippet!]!
+}`
+          },
+          {
+            id: 'markdown', name: 'Markdown', file: 'README.md', hljs: 'markdown',
+            sample: `# CodeSnap Studio
+
+Turn source code into **beautiful images** for sharing.
+
+- 35+ programming languages
+- 8 built-in syntax themes
+- Crisp **1x / 2x / 3x PNG** and **SVG** exports
+
+> Built with Highlight.js and html-to-image.`
+          }
+        ]
+      },
+      {
+        label: 'Systems & Backend',
+        items: [
+          {
+            id: 'python', name: 'Python', file: 'main.py', hljs: 'python',
+            sample: `from dataclasses import dataclass
+
+@dataclass
+class Snippet:
+    title: str
+    language: str
+    code: str
+
+    def render(self, scale: int = 2) -> str:
+        return f"Exported {self.title} ({self.language}) at {scale}x"
+
+snap = Snippet("main.py", "python", "print('Hello, World!')")
+print(snap.render(scale=3))`
+          },
+          {
+            id: 'java', name: 'Java', file: 'Main.java', hljs: 'java',
+            sample: `public class Main {
+    public static void main(String[] args) {
+        var greeting = formatGreeting("CodeSnap Studio");
+        System.out.println(greeting);
+    }
+
+    static String formatGreeting(String name) {
+        return "Hello from " + name + "!";
+    }
+}`
+          },
+          {
+            id: 'c', name: 'C', file: 'main.c', hljs: 'c',
+            sample: `#include <stdio.h>
+
+int factorial(int n) {
+    return (n <= 1) ? 1 : n * factorial(n - 1);
+}
+
+int main(void) {
+    printf("5! = %d\\n", factorial(5));
+    return 0;
+}`
+          },
+          {
+            id: 'cpp', name: 'C++', file: 'main.cpp', hljs: 'cpp',
+            sample: `#include <iostream>
+#include <vector>
+
+int main() {
+    std::vector<std::string> themes = {"Dracula", "Nord", "Monokai"};
+    for (const auto& theme : themes) {
+        std::cout << "Theme: " << theme << '\\n';
+    }
+    return 0;
+}`
+          },
+          {
+            id: 'csharp', name: 'C#', file: 'Program.cs', hljs: 'csharp',
+            sample: `using System;
+
+record Snippet(string Title, string Language);
+
+var snap = new Snippet("Program.cs", "csharp");
+Console.WriteLine($"Rendering {snap.Title} ({snap.Language})...");`
+          },
+          {
+            id: 'go', name: 'Go', file: 'main.go', hljs: 'go',
+            sample: `package main
+
+import "fmt"
+
+func greet(name string) string {
+    return fmt.Sprintf("Hello, %s!", name)
+}
+
+func main() {
+    fmt.Println(greet("CodeSnap Studio"))
+}`
+          },
+          {
+            id: 'rust', name: 'Rust', file: 'main.rs', hljs: 'rust',
+            sample: `struct Snippet {
+    title: String,
+    scale: u8,
+}
+
+impl Snippet {
+    fn export(&self) {
+        println!("Exporting {} at {}x", self.title, self.scale);
+    }
+}
+
+fn main() {
+    let s = Snippet { title: "main.rs".into(), scale: 2 };
+    s.export();
+}`
+          },
+          {
+            id: 'kotlin', name: 'Kotlin', file: 'Main.kt', hljs: 'kotlin',
+            sample: `data class Snippet(val title: String, val theme: String = "dracula")
+
+fun main() {
+    val snap = Snippet(title = "Main.kt")
+    println("Rendering \${snap.title} with \${snap.theme}")
+}`
+          },
+          {
+            id: 'swift', name: 'Swift', file: 'Snippet.swift', hljs: 'swift',
+            sample: `struct Snippet {
+    let title: String
+    let language: String
+
+    func summary() -> String {
+        return "\\(title) [\\(language)]"
+    }
+}
+
+let snap = Snippet(title: "Snippet.swift", language: "Swift")
+print(snap.summary())`
+          },
+          {
+            id: 'dart', name: 'Dart', file: 'main.dart', hljs: 'dart',
+            sample: `class Snippet {
+  final String title;
+  final int scale;
+
+  const Snippet(this.title, {this.scale = 2});
+}
+
+void main() {
+  const snap = Snippet('main.dart', scale: 3);
+  print('Exported \${snap.title} @ \${snap.scale}x');
+}`
+          },
+          {
+            id: 'ruby', name: 'Ruby', file: 'app.rb', hljs: 'ruby',
+            sample: `class Snippet
+  attr_reader :title, :theme
+
+  def initialize(title, theme: 'dracula')
+    @title = title
+    @theme = theme
+  end
+
+  def to_s
+    "#{@title} (#{@theme})"
+  end
+end
+
+puts Snippet.new('app.rb')`
+          },
+          {
+            id: 'php', name: 'PHP', file: 'index.php', hljs: 'php',
+            sample: `<?php
+declare(strict_types=1);
+
+function formatSnippet(string $title, int $scale = 2): string {
+    return "Rendered {$title} at {$scale}x PNG";
+}
+
+echo formatSnippet('index.php', 3);`
+          },
+          {
+            id: 'scala', name: 'Scala', file: 'Main.scala', hljs: 'scala',
+            sample: `case class Snippet(title: String, theme: String = "nord")
+
+@main def run(): Unit =
+  val snap = Snippet("Main.scala")
+  println(s"Exporting \${snap.title} with \${snap.theme}")`
+          }
+        ]
+      },
+      {
+        label: 'Functional & Niche',
+        items: [
+          {
+            id: 'elixir', name: 'Elixir', file: 'snippet.ex', hljs: 'elixir',
+            sample: `defmodule CodeSnap do
+  def render(code, theme \\\\ :dracula) do
+    code
+    |> String.trim()
+    |> then(&%{code: &1, theme: theme})
+  end
+end
+
+IO.inspect(CodeSnap.render("Hello, Elixir!", :nord))`
+          },
+          {
+            id: 'haskell', name: 'Haskell', file: 'Main.hs', hljs: 'haskell',
+            sample: `module Main where
+
+factorial :: Integer -> Integer
+factorial 0 = 1
+factorial n = n * factorial (n - 1)
+
+main :: IO ()
+main = print (factorial 6)`
+          },
+          {
+            id: 'lua', name: 'Lua', file: 'script.lua', hljs: 'lua',
+            sample: `local function render_snippet(title, scale)
+  scale = scale or 2
+  return string.format("Rendered %s at %dx", title, scale)
+end
+
+print(render_snippet("script.lua", 3))`
+          },
+          {
+            id: 'perl', name: 'Perl', file: 'script.pl', hljs: 'perl',
+            sample: `use strict;
+use warnings;
+
+my @themes = ('Dracula', 'Nord', 'Monokai');
+foreach my $theme (@themes) {
+    print "Theme available: $theme\\n";
+}`
+          },
+          {
+            id: 'r', name: 'R', file: 'analysis.R', hljs: 'r',
+            sample: `scores <- c(92, 88, 95, 91, 97)
+summary_stats <- list(
+  mean = mean(scores),
+  sd   = sd(scores),
+  max  = max(scores)
+)
+print(summary_stats)`
+          },
+          {
+            id: 'matlab', name: 'MATLAB', file: 'wave.m', hljs: 'matlab',
+            sample: `t = linspace(0, 2*pi, 100);
+y = sin(t) .* exp(-0.2 * t);
+
+plot(t, y, 'LineWidth', 2);
+title('Damped Sine Wave');
+grid on;`
+          }
+        ]
+      },
+      {
+        label: 'Data, Shell & Config',
+        items: [
+          {
+            id: 'sql', name: 'SQL', file: 'query.sql', hljs: 'sql',
+            sample: `SELECT
+  language,
+  COUNT(*) AS snippet_count
+FROM snippets
+WHERE created_at >= CURRENT_DATE - INTERVAL '30 days'
+GROUP BY language
+ORDER BY snippet_count DESC
+LIMIT 10;`
+          },
+          {
+            id: 'bash', name: 'Bash / Shell', file: 'deploy.sh', hljs: 'bash',
+            sample: `#!/usr/bin/env bash
+set -euo pipefail
+
+APP_NAME="codesnap-studio"
+echo "Building \${APP_NAME}..."
+npm run build && echo "Done! Ready to deploy."`
+          },
+          {
+            id: 'powershell', name: 'PowerShell', file: 'setup.ps1', hljs: 'powershell',
+            sample: `$Themes = @("Dracula", "TokyoNight", "Nord")
+foreach ($Theme in $Themes) {
+    Write-Host "Loaded theme: $Theme" -ForegroundColor Cyan
+}`
+          },
+          {
+            id: 'yaml', name: 'YAML', file: 'workflow.yml', hljs: 'yaml',
+            sample: `name: Build & Export
+on: [push]
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm run export:png`
+          },
+          {
+            id: 'ini', name: 'TOML / INI', file: 'config.toml', hljs: 'ini',
+            sample: `[studio]
+name = "CodeSnap Studio"
+default_theme = "dracula"
+export_scale = 2
+
+[typography]
+font = "JetBrains Mono"
+size = 14`
+          },
+          {
+            id: 'dockerfile', name: 'Dockerfile', file: 'Dockerfile', hljs: 'dockerfile',
+            sample: `FROM node:20-alpine
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci --only=production
+COPY . .
+EXPOSE 3000
+CMD ["npm", "start"]`
+          },
+          {
+            id: 'diff', name: 'Diff', file: 'changes.diff', hljs: 'diff',
+            sample: `--- a/config.js
++++ b/config.js
+@@ -1,4 +1,4 @@
+ export const config = {
+-  theme: 'monokai',
++  theme: 'dracula',
+   exportScale: 2,
+ };`
+          }
+        ]
+      }
+    ];
+
+    // Flatten for fast lookup
+    const LANGUAGE_MAP = {};
+    LANGUAGE_GROUPS.forEach((g) => g.items.forEach((item) => { LANGUAGE_MAP[item.id] = item; }));
+
+    // Filename & extension -> language ID mapping for auto-detection
+    const EXT_TO_LANG = {
+      js: 'javascript', mjs: 'javascript', cjs: 'javascript',
+      ts: 'typescript', mts: 'typescript', cts: 'typescript',
+      jsx: 'jsx', tsx: 'jsx',
+      html: 'html', htm: 'html', xml: 'html', svg: 'html',
+      css: 'css', scss: 'scss', sass: 'scss',
+      json: 'json',
+      graphql: 'graphql', gql: 'graphql',
+      md: 'markdown', markdown: 'markdown',
+      py: 'python', pyw: 'python',
+      java: 'java',
+      c: 'c', h: 'c',
+      cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', hh: 'cpp',
+      cs: 'csharp',
+      go: 'go',
+      rs: 'rust',
+      kt: 'kotlin', kts: 'kotlin',
+      swift: 'swift',
+      dart: 'dart',
+      rb: 'ruby',
+      php: 'php',
+      scala: 'scala', sc: 'scala',
+      ex: 'elixir', exs: 'elixir',
+      hs: 'haskell',
+      lua: 'lua',
+      pl: 'perl', pm: 'perl',
+      r: 'r',
+      m: 'matlab',
+      sql: 'sql',
+      sh: 'bash', bash: 'bash', zsh: 'bash',
+      ps1: 'powershell', psm1: 'powershell',
+      yml: 'yaml', yaml: 'yaml',
+      toml: 'ini', ini: 'ini', cfg: 'ini', conf: 'ini',
+      dockerfile: 'dockerfile',
+      diff: 'diff', patch: 'diff',
+    };
+
+    function detectLanguageFromFilename(filename) {
+      const clean = (filename || '').trim().toLowerCase();
+      if (!clean) return null;
+      if (clean === 'dockerfile' || clean.endsWith('/dockerfile')) return 'dockerfile';
+      const dotIdx = clean.lastIndexOf('.');
+      if (dotIdx === -1 || dotIdx === clean.length - 1) return null;
+      const ext = clean.slice(dotIdx + 1);
+      return EXT_TO_LANG[ext] || null;
+    }
+
+    // Track dynamically loaded Highlight.js language packs
+    const loadedHljsLangs = new Set();
+    const failedHljsLangs = new Set();
+
+    function ensureHljsLanguage(hljsName) {
+      if (!hljsName || hljsName === 'auto') return Promise.resolve(true);
+      if (hljs.getLanguage(hljsName) || loadedHljsLangs.has(hljsName)) {
+        return Promise.resolve(true);
+      }
+      if (failedHljsLangs.has(hljsName)) {
+        return Promise.resolve(false);
+      }
+      return new Promise((resolve) => {
+        const script = document.createElement('script');
+        script.src = `${HLJS_CDN_BASE}/${hljsName}.min.js`;
+        script.async = true;
+        script.onload = () => {
+          loadedHljsLangs.add(hljsName);
+          resolve(true);
+        };
+        script.onerror = () => {
+          failedHljsLangs.add(hljsName);
+          resolve(false);
+        };
+        document.head.appendChild(script);
+      });
+    }
+
+    // =========================================================================
+    // STATE & PRESETS
+    // =========================================================================
+    const BG_PRESETS = [
+      { id: 'aurora', label: 'Aurora', css: 'linear-gradient(135deg, #6366f1 0%, #a855f7 50%, #ec4899 100%)' },
+      { id: 'sunset', label: 'Sunset', css: 'linear-gradient(135deg, #f97316 0%, #ef4444 55%, #be185d 100%)' },
+      { id: 'ocean', label: 'Ocean', css: 'linear-gradient(135deg, #06b6d4 0%, #3b82f6 55%, #1d4ed8 100%)' },
+      { id: 'emerald', label: 'Emerald', css: 'linear-gradient(135deg, #10b981 0%, #0d9488 55%, #0f766e 100%)' },
+      { id: 'peach', label: 'Peach', css: 'linear-gradient(135deg, #fda4af 0%, #fdba74 100%)' },
+      { id: 'candy', label: 'Candy', css: 'linear-gradient(135deg, #c084fc 0%, #f472b6 50%, #fb7185 100%)' },
+      { id: 'midnight', label: 'Midnight', css: 'linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #334155 100%)' },
+      { id: 'slate', label: 'Monochrome', css: 'linear-gradient(135deg, #27272a 0%, #52525b 100%)' },
+      { id: 'noir', label: 'Solid Dark', css: '#18181b' },
+      { id: 'transparent', label: 'Transparent', css: 'transparent' },
+    ];
+
+    const state = {
+      theme: 'dracula',
+      lang: 'javascript',
+      bgId: 'aurora',
+      bgCss: BG_PRESETS[0].css,
+      padding: 48,
+      radius: 12,
+      fontSize: 14,
+      lineHeight: 1.65,
+      fontFamily: "'JetBrains Mono', monospace",
+      winStyle: 'macos',
+      showHeader: true,
+      showLineNumbers: true,
+      showShadow: true,
+      exportScale: 2,
+    };
+
+    // =========================================================================
+    // DOM REFERENCES
+    // =========================================================================
+    const exportPreviewShell = document.getElementById('export-preview-shell');
+    const exportTarget = document.getElementById('export-target');
+    const codeWindow = document.getElementById('code-window');
+    const windowHeader = document.getElementById('window-header');
+    const windowControls = document.getElementById('window-controls');
+    const windowTitle = document.getElementById('window-title');
+    const codeBody = document.getElementById('code-body');
+    const lineNumbers = document.getElementById('line-numbers');
+    const codeInput = document.getElementById('code-input');
+    const highlightedCode = document.getElementById('highlighted-code');
+    const quickTheme = document.getElementById('quick-theme');
+    const mobileTheme = document.getElementById('mobile-theme');
+    const quickLang = document.getElementById('quick-lang');
+    const mobileLang = document.getElementById('mobile-lang');
+
+    // =========================================================================
+    // POPULATE CATEGORIZED LANGUAGE DROPDOWNS
+    // =========================================================================
+    function populateLanguageSelect(selectEl) {
+      selectEl.innerHTML = '';
+      const autoOpt = document.createElement('option');
+      autoOpt.value = 'auto';
+      autoOpt.textContent = 'Auto-detect';
+      selectEl.appendChild(autoOpt);
+
+      LANGUAGE_GROUPS.forEach((group) => {
+        const optgroup = document.createElement('optgroup');
+        optgroup.label = group.label;
+        group.items.forEach((lang) => {
+          const opt = document.createElement('option');
+          opt.value = lang.id;
+          opt.textContent = lang.name;
+          optgroup.appendChild(opt);
+        });
+        selectEl.appendChild(optgroup);
+      });
+      selectEl.value = state.lang;
+    }
+
+    // =========================================================================
+    // TOAST NOTIFICATION (No alert/confirm)
+    // =========================================================================
+    function showToast(message, type = 'success') {
+      const root = document.getElementById('toast-root');
+      root.innerHTML = '';
+      const dotColor = type === 'error' ? 'bg-rose-400' : 'bg-emerald-400';
+      const el = document.createElement('div');
+      el.className = 'toast-enter flex items-center gap-2 px-4 py-2 rounded-full bg-zinc-900 border border-zinc-700 text-xs font-medium text-white shadow-xl';
+      el.innerHTML = `<span class="w-2 h-2 rounded-full ${dotColor}"></span><span>${message}</span>`;
+      root.appendChild(el);
+      setTimeout(() => {
+        if (el.parentNode) el.remove();
+      }, 2400);
+    }
+
+    // =========================================================================
+    // SYNTAX HIGHLIGHTING & LINE NUMBERS
+    // =========================================================================
+    let highlightSeq = 0;
+
+    async function updateCodeHighlight() {
+      const seq = ++highlightSeq;
+      const raw = codeInput.value;
+      const displayCode = raw.endsWith('\n') ? raw + ' ' : raw;
+
+      // Update line numbers immediately
+      if (state.showLineNumbers) {
+        const count = Math.max(1, raw.split('\n').length);
+        let nums = '';
+        for (let i = 1; i <= count; i++) {
+          nums += `<div>${i}</div>`;
+        }
+        lineNumbers.innerHTML = nums;
+        lineNumbers.style.display = 'block';
+      } else {
+        lineNumbers.style.display = 'none';
+      }
+
+      try {
+        if (state.lang === 'auto') {
+          if (seq !== highlightSeq) return;
+          highlightedCode.innerHTML = hljs.highlightAuto(displayCode).value;
+        } else {
+          const langDef = LANGUAGE_MAP[state.lang];
+          const hljsName = langDef ? langDef.hljs : state.lang;
+          const loaded = await ensureHljsLanguage(hljsName);
+          if (seq !== highlightSeq) return;
+          if (loaded && hljs.getLanguage(hljsName)) {
+            highlightedCode.innerHTML = hljs.highlight(displayCode, { language: hljsName, ignoreIllegals: true }).value;
+          } else {
+            highlightedCode.innerHTML = hljs.highlightAuto(displayCode).value;
+          }
+        }
+      } catch (err) {
+        if (seq !== highlightSeq) return;
+        highlightedCode.textContent = displayCode;
+      }
+    }
+
+    // =========================================================================
+    // RENDER WINDOW CONTROLS & STYLES
+    // =========================================================================
+    function renderWindowControls() {
+      if (state.winStyle === 'macos') {
+        windowControls.innerHTML = `
+          <span class="w-3 h-3 rounded-full bg-[#ff5f56]"></span>
+          <span class="w-3 h-3 rounded-full bg-[#ffbd2e]"></span>
+          <span class="w-3 h-3 rounded-full bg-[#27c93f]"></span>
+        `;
+      } else if (state.winStyle === 'minimal') {
+        windowControls.innerHTML = `
+          <span class="w-3 h-3 rounded-full border" style="border-color: var(--win-muted);"></span>
+          <span class="w-3 h-3 rounded-full border" style="border-color: var(--win-muted);"></span>
+          <span class="w-3 h-3 rounded-full border" style="border-color: var(--win-muted);"></span>
+        `;
+      } else {
+        windowControls.innerHTML = '';
+      }
+    }
+
+    function applyStateToUI() {
+      codeWindow.className = `theme-${state.theme} min-w-[280px] sm:min-w-[460px] max-w-[820px] overflow-hidden transition-all duration-200`;
+
+      if (state.bgCss === 'transparent') {
+        exportTarget.style.background = 'transparent';
+        exportPreviewShell.classList.add('checkerboard');
+      } else {
+        exportTarget.style.background = state.bgCss;
+        exportPreviewShell.classList.remove('checkerboard');
+      }
+
+      exportTarget.style.padding = `${state.padding}px`;
+      codeWindow.style.borderRadius = `${state.radius}px`;
+      codeWindow.style.boxShadow = state.showShadow
+        ? '0 24px 60px -12px rgba(0, 0, 0, 0.55)'
+        : 'none';
+
+      windowHeader.style.display = state.showHeader ? 'flex' : 'none';
+      renderWindowControls();
+
+      codeBody.style.fontFamily = state.fontFamily;
+      codeBody.style.fontSize = `${state.fontSize}px`;
+      codeBody.style.lineHeight = `${state.lineHeight}`;
+
+      updateCodeHighlight();
+    }
+
+    // =========================================================================
+    // INITIALIZE BACKGROUND PRESET SWATCHES
+    // =========================================================================
+    function buildBgPresets() {
+      const container = document.getElementById('bg-presets');
+      container.innerHTML = '';
+      BG_PRESETS.forEach((preset) => {
+        const btn = document.createElement('button');
+        btn.title = preset.label;
+        btn.className = `h-9 rounded-lg border-2 transition transform hover:scale-105 ${
+          preset.id === state.bgId ? 'border-indigo-400 ring-2 ring-indigo-500/40' : 'border-zinc-700/80'
+        }`;
+        if (preset.css === 'transparent') {
+          btn.classList.add('checkerboard');
+        } else {
+          btn.style.background = preset.css;
+        }
+        btn.addEventListener('click', () => {
+          state.bgId = preset.id;
+          state.bgCss = preset.css;
+          applyStateToUI();
+          buildBgPresets();
+        });
+        container.appendChild(btn);
+      });
+    }
+
+    // =========================================================================
+    // EXPORT HELPERS (PNG, SVG, CLIPBOARD)
+    // =========================================================================
+    function triggerDownload(dataUrl, filename) {
+      const link = document.createElement('a');
+      link.download = filename;
+      link.href = dataUrl;
+      link.click();
+    }
+
+    function getExportFilename(ext) {
+      const base = (windowTitle.value || 'snippet').replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9-_]/g, '-');
+      return `${base || 'snippet'}.${ext}`;
+    }
+
+    async function exportPNG() {
+      try {
+        showToast('Rendering PNG...');
+        const dataUrl = await htmlToImage.toPng(exportTarget, {
+          pixelRatio: state.exportScale,
+          cacheBust: true,
+          skipFonts: true,
+        });
+        triggerDownload(dataUrl, getExportFilename('png'));
+        showToast(`Downloaded PNG (${state.exportScale}x)!`);
+      } catch (err) {
+        console.error(err);
+        showToast('PNG export failed. Try again.', 'error');
+      }
+    }
+
+    async function exportSVG() {
+      try {
+        showToast('Rendering SVG...');
+        const dataUrl = await htmlToImage.toSvg(exportTarget, {
+          cacheBust: true,
+          skipFonts: true,
+        });
+        triggerDownload(dataUrl, getExportFilename('svg'));
+        showToast('Downloaded SVG!');
+      } catch (err) {
+        console.error(err);
+        showToast('SVG export failed. Try again.', 'error');
+      }
+    }
+
+    async function copyImageToClipboard() {
+      try {
+        const blob = await htmlToImage.toBlob(exportTarget, {
+          pixelRatio: state.exportScale,
+          cacheBust: true,
+          skipFonts: true,
+        });
+        if (!blob) throw new Error('Empty image blob');
+
+        if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
+          triggerDownload(URL.createObjectURL(blob), getExportFilename('png'));
+          showToast('Clipboard unavailable — downloaded PNG instead');
+          return;
+        }
+
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        showToast('Copied image to clipboard!');
+      } catch (err) {
+        if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) {
+          // Sandboxed iframe blocks Clipboard API; fall back to PNG download
+          const dataUrl = await htmlToImage.toPng(exportTarget, {
+            pixelRatio: state.exportScale,
+            cacheBust: true,
+            skipFonts: true,
+          });
+          triggerDownload(dataUrl, getExportFilename('png'));
+          showToast('Clipboard blocked in preview — downloaded PNG instead');
+          return;
+        }
+        console.error(err);
+        showToast('Could not copy image to clipboard', 'error');
+      }
+    }
+
+    // =========================================================================
+    // EVENT LISTENERS
+    // =========================================================================
+    codeInput.addEventListener('input', updateCodeHighlight);
+
+    // Auto-detect programming language & update filename when pasting code
+    codeInput.addEventListener('paste', () => {
+      setTimeout(() => {
+        const text = codeInput.value.trim();
+        if (!text) return;
+
+        const result = hljs.highlightAuto(text);
+        if (result && result.language) {
+          // Map hljs language name to our LANGUAGE_MAP id
+          const detectedId = Object.keys(LANGUAGE_MAP).find(
+            (id) => LANGUAGE_MAP[id].hljs === result.language || id === result.language
+          );
+
+          if (detectedId && detectedId !== state.lang) {
+            setLang(detectedId);
+            const langDef = LANGUAGE_MAP[detectedId];
+            if (langDef) {
+              // Update filename extension while keeping custom base name if present
+              const currentTitle = (windowTitle.value || '').trim();
+              const baseName = currentTitle && !currentTitle.includes('/')
+                ? currentTitle.replace(/\.[^/.]+$/, '')
+                : 'snippet';
+              const newExt = langDef.file.includes('.')
+                ? langDef.file.slice(langDef.file.lastIndexOf('.'))
+                : '';
+              windowTitle.value = langDef.id === 'dockerfile' ? 'Dockerfile' : `${baseName || 'snippet'}${newExt}`;
+              showToast(`Auto-detected ${langDef.name}`);
+            }
+          } else {
+            updateCodeHighlight();
+          }
+        }
+      }, 0);
+    });
+
+    codeInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const start = codeInput.selectionStart;
+        const end = codeInput.selectionEnd;
+        codeInput.value = codeInput.value.substring(0, start) + '  ' + codeInput.value.substring(end);
+        codeInput.selectionStart = codeInput.selectionEnd = start + 2;
+        updateCodeHighlight();
+      }
+    });
+
+    function setTheme(val) {
+      state.theme = val;
+      quickTheme.value = val;
+      mobileTheme.value = val;
+      applyStateToUI();
+    }
+
+    function setLang(val) {
+      state.lang = val;
+      quickLang.value = val;
+      mobileLang.value = val;
+      updateCodeHighlight();
+    }
+
+    function loadSampleForCurrentLang() {
+      const langDef = LANGUAGE_MAP[state.lang] || LANGUAGE_MAP.javascript;
+      codeInput.value = langDef.sample;
+      windowTitle.value = langDef.file;
+      updateCodeHighlight();
+      showToast(`Loaded ${langDef.name} sample`);
+    }
+
+    quickTheme.addEventListener('change', (e) => setTheme(e.target.value));
+    mobileTheme.addEventListener('change', (e) => setTheme(e.target.value));
+    quickLang.addEventListener('change', (e) => setLang(e.target.value));
+    mobileLang.addEventListener('change', (e) => setLang(e.target.value));
+
+    // Auto-detect programming language when typing/changing the filename
+    function handleFilenameLanguageDetect(value) {
+      const detected = detectLanguageFromFilename(value);
+      if (detected && detected !== state.lang) {
+        setLang(detected);
+        const langDef = LANGUAGE_MAP[detected];
+        if (langDef) {
+          showToast(`Detected ${langDef.name} from filename`);
+        }
+      }
+    }
+
+    windowTitle.addEventListener('input', (e) => handleFilenameLanguageDetect(e.target.value));
+    windowTitle.addEventListener('change', (e) => handleFilenameLanguageDetect(e.target.value));
+
+    document.getElementById('btn-apply-custom-bg').addEventListener('click', () => {
+      const mode = document.getElementById('custom-bg-mode').value;
+      const c1 = document.getElementById('custom-color-1').value;
+      const c2 = document.getElementById('custom-color-2').value;
+      state.bgId = 'custom';
+      state.bgCss = mode === 'solid' ? c1 : `linear-gradient(135deg, ${c1} 0%, ${c2} 100%)`;
+      applyStateToUI();
+      buildBgPresets();
+    });
+
+    // Live-update custom background and hide second color picker in Solid mode
+    const customBgMode = document.getElementById('custom-bg-mode');
+    const customColor1 = document.getElementById('custom-color-1');
+    const customColor2 = document.getElementById('custom-color-2');
+
+    function updateCustomBg() {
+      const mode = customBgMode.value;
+      customColor2.classList.toggle('hidden', mode === 'solid');
+      state.bgId = 'custom';
+      state.bgCss = mode === 'solid'
+        ? customColor1.value
+        : `linear-gradient(135deg, ${customColor1.value} 0%, ${customColor2.value} 100%)`;
+      applyStateToUI();
+      buildBgPresets();
+    }
+
+    customBgMode.addEventListener('change', updateCustomBg);
+    customColor1.addEventListener('input', updateCustomBg);
+    customColor2.addEventListener('input', updateCustomBg);
+
+    document.querySelectorAll('.winstyle-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.winStyle = btn.dataset.winstyle;
+        document.querySelectorAll('.winstyle-btn').forEach((b) => {
+          b.className = 'winstyle-btn text-xs py-1.5 rounded-md font-medium text-zinc-400 hover:text-white transition';
+        });
+        btn.className = 'winstyle-btn text-xs py-1.5 rounded-md font-medium bg-zinc-700 text-white transition';
+        renderWindowControls();
+      });
+    });
+
+    document.getElementById('toggle-header').addEventListener('change', (e) => {
+      state.showHeader = e.target.checked;
+      applyStateToUI();
+    });
+    document.getElementById('toggle-linenums').addEventListener('change', (e) => {
+      state.showLineNumbers = e.target.checked;
+      updateCodeHighlight();
+    });
+    document.getElementById('toggle-shadow').addEventListener('change', (e) => {
+      state.showShadow = e.target.checked;
+      applyStateToUI();
+    });
+
+    document.getElementById('range-padding').addEventListener('input', (e) => {
+      state.padding = Number(e.target.value);
+      document.getElementById('val-padding').textContent = `${state.padding}px`;
+      applyStateToUI();
+    });
+    document.getElementById('range-radius').addEventListener('input', (e) => {
+      state.radius = Number(e.target.value);
+      document.getElementById('val-radius').textContent = `${state.radius}px`;
+      applyStateToUI();
+    });
+    document.getElementById('range-fontsize').addEventListener('input', (e) => {
+      state.fontSize = Number(e.target.value);
+      document.getElementById('val-fontsize').textContent = `${state.fontSize}px`;
+      applyStateToUI();
+    });
+    document.getElementById('range-lineheight').addEventListener('input', (e) => {
+      state.lineHeight = Number(e.target.value);
+      document.getElementById('val-lineheight').textContent = state.lineHeight.toFixed(2);
+      applyStateToUI();
+    });
+
+    document.getElementById('select-font').addEventListener('change', (e) => {
+      state.fontFamily = e.target.value;
+      applyStateToUI();
+    });
+
+    document.querySelectorAll('.scale-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.exportScale = Number(btn.dataset.scale);
+        document.querySelectorAll('.scale-btn').forEach((b) => {
+          b.className = 'scale-btn text-xs py-1.5 rounded-md font-medium text-zinc-400 hover:text-white transition';
+        });
+        btn.className = 'scale-btn text-xs py-1.5 rounded-md font-medium bg-zinc-700 text-white transition';
+      });
+    });
+
+    document.getElementById('btn-png').addEventListener('click', exportPNG);
+    document.getElementById('btn-svg').addEventListener('click', exportSVG);
+    document.getElementById('btn-copy').addEventListener('click', copyImageToClipboard);
+    document.getElementById('btn-reset').addEventListener('click', loadSampleForCurrentLang);
+    document.getElementById('btn-reset-mobile').addEventListener('click', loadSampleForCurrentLang);
+
+    document.getElementById('btn-toggle-sidebar').addEventListener('click', () => {
+      document.getElementById('controls-sidebar').classList.toggle('translate-x-full');
+    });
+
+    // =========================================================================
+    // BOOTSTRAP
+    // =========================================================================
+    populateLanguageSelect(quickLang);
+    populateLanguageSelect(mobileLang);
+    codeInput.value = LANGUAGE_MAP.javascript.sample;
+    windowTitle.value = LANGUAGE_MAP.javascript.file;
+    buildBgPresets();
+    applyStateToUI();
+
+    // Register Service Worker when hosted over HTTPS or localhost (enables offline PWA)
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      navigator.serviceWorker.register('./sw.js').catch((err) => {
+        console.warn('SW registration skipped:', err);
+      });
+    }
+  </script>
+</body>
+</html>
